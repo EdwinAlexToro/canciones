@@ -1,0 +1,4 @@
+# Una canción por línea. Las líneas que empiezan con # se ignoran.
+Gracias a la vida
+Bohemian Rhapsody
+Hello

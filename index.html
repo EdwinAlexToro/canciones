@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Canción al azar</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c2a78">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Canción al azar">
+<style>
+  :root {
+    --bg: #1c2a78;
+    --panel: #25368f;
+    --text: #f4f6ff;
+    --muted: #aab4e8;
+    --accent: #ffd23f;
+    --on-accent: #1c2a78;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Avenir Next", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+    -webkit-tap-highlight-color: transparent;
+  }
+  main { max-width: 560px; margin: 0 auto; padding: 20px 18px 40px; }
+  h1 { font-size: 1.1rem; font-weight: 700; margin: 4px 0 18px; color: var(--muted); }
+
+  .filters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; background: var(--panel); padding: 6px; border-radius: 14px; }
+  .filters button {
+    border: 0; background: transparent; color: var(--muted); font: inherit; font-weight: 600;
+    padding: 12px 6px; border-radius: 9px; cursor: pointer;
+  }
+  .filters button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+
+  .stage {
+    min-height: 50vh; display: flex; align-items: center; justify-content: center;
+    text-align: center; padding: 28px 8px;
+  }
+  .song {
+    margin: 0; font-weight: 800; line-height: 1.05; letter-spacing: -0.02em;
+    font-size: clamp(2.2rem, 11vw, 3.6rem); overflow-wrap: anywhere;
+  }
+  .song.empty { font-size: 1.2rem; font-weight: 500; color: var(--muted); letter-spacing: 0; line-height: 1.4; }
+
+  .reveal {
+    width: 100%; border: 0; border-radius: 16px; background: var(--accent); color: var(--on-accent);
+    font: inherit; font-size: 1.2rem; font-weight: 800; padding: 18px; cursor: pointer;
+  }
+  .reveal:active { transform: scale(.99); }
+
+  footer { margin-top: 26px; color: var(--muted); font-size: .85rem; text-align: center; }
+  button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Canción al azar</h1>
+
+  <div class="filters" role="group" aria-label="Tipo de canción">
+    <button type="button" data-f="lentas" aria-pressed="false">Lenta</button>
+    <button type="button" data-f="rapidas" aria-pressed="false">Rápida</button>
+    <button type="button" data-f="cualquiera" aria-pressed="true">Cualquiera</button>
+  </div>
+
+  <div class="stage" aria-live="polite">
+    <p class="song empty" id="song">Elige un tipo y pulsa “Revelar canción”.</p>
+  </div>
+
+  <button type="button" class="reveal" id="reveal">Revelar canción</button>
+
+  <footer id="count"></footer>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const KEY_SEED = 'ca_seed_cache_v1';
+  const KEY_FILTER = 'ca_filter_v1';
+
+  const $ = (id) => document.getElementById(id);
+  let songs = { lentas: [], rapidas: [] };
+  let filter = 'cualquiera';
+  let last = '';
+
+  const clean = (s) => s.replace(/\s+/g, ' ').trim();
+  const parse = (text) => text.split(/\r?\n/).map(clean).filter((l) => l && !l.startsWith('#'));
+
+  const read = (key, fallback) => {
+    try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
+    catch { return fallback; }
+  };
+  const write = (key, value) => {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+  };
+
+  // Lee los .txt del repo. Si no hay internet, usa la última copia descargada.
+  async function loadFile(name) {
+    const res = await fetch(`${name}?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(name);
+    return parse(await res.text());
+  }
+
+  async function loadSongs() {
+    try {
+      const [lentas, rapidas] = await Promise.all([loadFile('lentas.txt'), loadFile('rapidas.txt')]);
+      songs = { lentas, rapidas };
+      write(KEY_SEED, songs);
+    } catch {
+      songs = read(KEY_SEED, { lentas: [], rapidas: [] });
+    }
+  }
+
+  function setFilter(f) {
+    filter = f;
+    write(KEY_FILTER, f);
+    document.querySelectorAll('.filters button').forEach((b) =>
+      b.setAttribute('aria-pressed', String(b.dataset.f === f)));
+  }
+
+  function renderCount() {
+    $('count').textContent = `${songs.lentas.length} lentas · ${songs.rapidas.length} rápidas`;
+  }
+
+  function reveal() {
+    const pool = filter === 'cualquiera' ? [...songs.lentas, ...songs.rapidas] : songs[filter];
+    const el = $('song');
+    if (!pool.length) {
+      el.className = 'song empty';
+      el.textContent = 'No hay canciones en esta lista. Agrégalas en el archivo .txt del repositorio.';
+      return;
+    }
+    const candidates = pool.length > 1 ? pool.filter((t) => t !== last) : pool;
+    const pick = candidates[Math.floor(Math.random() * candidates.length)];
+    last = pick;
+    el.className = 'song';
+    el.textContent = pick;
+  }
+
+  async function init() {
+    setFilter(read(KEY_FILTER, 'cualquiera'));
+    document.querySelectorAll('.filters button').forEach((b) =>
+      b.addEventListener('click', () => setFilter(b.dataset.f)));
+    $('reveal').addEventListener('click', reveal);
+
+    await loadSongs();
+    renderCount();
+  }
+
+  init();
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
+})();
+</script>
+</body>
+</html>
